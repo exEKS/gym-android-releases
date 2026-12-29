@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "build": 10,
-  "tag": "android-preview-10",
-  "download": "https://github.com/exEKS/gym-android-releases/releases/download/android-preview-10/Gym-Plan.apk",
-  "size": 74618604,
-  "sha256": "9466f522c5e1b37aff52c1d3efa0cf045160b24d39eeb3af9c015f03cb691f74"
+  "build": 11,
+  "tag": "android-preview-11",
+  "download": "https://github.com/exEKS/gym-android-releases/releases/download/android-preview-11/Gym-Plan.apk",
+  "size": 74624688,
+  "sha256": "d210f3a263ed2100322c7fc19d76c690a996569d6d7b75b3438d0f5a296d7f12"
 }

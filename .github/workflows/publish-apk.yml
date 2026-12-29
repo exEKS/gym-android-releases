@@ -1,0 +1,45 @@
+name: Publish signed Android APK
+on:
+  push:
+    branches: ['apk-incoming/android-preview-*']
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'exEKS/gym-android-releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify staged APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#apk-incoming/}"
+          [[ "$tag" =~ ^android-preview-[1-9][0-9]*$ ]]
+          [[ -f Gym-Plan.apk && -f APK_SHA256 ]]
+          sha256sum -c APK_SHA256
+          signer="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -n "$signer"
+          "$signer" verify --print-certs Gym-Plan.apk > "$RUNNER_TEMP/gym-certificate.txt"
+          grep -Fqi 'certificate SHA-256 digest: caa5c3f636767820b73a8fdf1a3de667522c8a272797c7db8ac6e608264568e5' "$RUNNER_TEMP/gym-certificate.txt"
+          echo "Verified release signature"
+      - name: Publish only verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#apk-incoming/}"
+          build="${tag#android-preview-}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/existing"
+            gh release download "$tag" --pattern Gym-Plan.apk --dir "$RUNNER_TEMP/existing"
+            cmp Gym-Plan.apk "$RUNNER_TEMP/existing/Gym-Plan.apk"
+          else
+            gh release create "$tag" Gym-Plan.apk --target main --title "Gym План · Android $build" --notes "Signed standalone Android APK. On the first migration from an old signing certificate, export a complete backup before reinstalling. Later updates install in place." --latest
+          fi
+      - name: Remove temporary staging branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"

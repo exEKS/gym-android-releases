@@ -4,6 +4,9 @@ on:
     branches: ['apk-incoming/android-preview-*']
 permissions:
   contents: write
+concurrency:
+  group: gym-public-apk-publish
+  cancel-in-progress: false
 jobs:
   release:
     if: github.repository == 'exEKS/gym-android-releases'
@@ -24,7 +27,7 @@ jobs:
           "$signer" verify --print-certs Gym-Plan.apk > "$RUNNER_TEMP/gym-certificate.txt"
           grep -Fqi 'certificate SHA-256 digest: caa5c3f636767820b73a8fdf1a3de667522c8a272797c7db8ac6e608264568e5' "$RUNNER_TEMP/gym-certificate.txt"
           echo "Verified release signature"
-      - name: Publish only verified APK
+      - name: Publish only verified APK and update manifests
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -32,12 +35,38 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME#apk-incoming/}"
           build="${tag#android-preview-}"
+          manifest="$RUNNER_TEMP/update.json"
+          size="$(stat -c '%s' Gym-Plan.apk)"
+          sha="$(sha256sum Gym-Plan.apk | cut -d' ' -f1)"
+          jq -n --argjson build "$build" --arg tag "$tag" --argjson size "$size" --arg sha "$sha" \
+            '{schema:1,build:$build,tag:$tag,download:("https://github.com/exEKS/gym-android-releases/releases/download/"+$tag+"/Gym-Plan.apk"),size:$size,sha256:$sha}' > "$manifest"
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          current=0
+          if git show origin/main:update.json > "$RUNNER_TEMP/current-update.json" 2>/dev/null; then
+            current="$(jq -er '.build | select(type=="number" and .>0 and floor==.)' "$RUNNER_TEMP/current-update.json")"
+          fi
+          [[ "$current" =~ ^[0-9]+$ ]]
+          latest_flag="--latest=false"
+          if (( build >= current )); then latest_flag="--latest"; fi
           if gh release view "$tag" >/dev/null 2>&1; then
             mkdir -p "$RUNNER_TEMP/existing"
             gh release download "$tag" --pattern Gym-Plan.apk --dir "$RUNNER_TEMP/existing"
             cmp Gym-Plan.apk "$RUNNER_TEMP/existing/Gym-Plan.apk"
+            gh release upload "$tag" "$manifest" --clobber
           else
-            gh release create "$tag" Gym-Plan.apk --target main --title "Gym План · Android $build" --notes "Signed standalone Android APK. On the first migration from an old signing certificate, export a complete backup before reinstalling. Later updates install in place." --latest
+            gh release create "$tag" Gym-Plan.apk "$manifest" --target main --title "Gym План · Android $build" --notes "Signed standalone Android APK. On the first migration from an old signing certificate, export a complete backup before reinstalling. Later updates install in place." "$latest_flag"
+          fi
+          # Only advance the static feed after the verified APK and its manifest are published.
+          # A delayed older build must never overwrite a newer version.
+          if (( build >= current )); then
+            git checkout -B main origin/main
+            cp "$manifest" update.json
+            git add -- update.json
+            if ! git diff --cached --quiet; then
+              git -c user.name='Gym APK publisher' -c user.email='gym-publisher@users.noreply.github.com' commit -m "Publish update manifest for Android $build"
+              git push origin HEAD:refs/heads/main
+            fi
+            gh release edit "$tag" --latest
           fi
       - name: Remove temporary staging branch
         env:
